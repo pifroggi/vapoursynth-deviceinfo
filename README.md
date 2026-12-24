@@ -58,7 +58,7 @@ Returns a python dictionary with the following information.
 
 | Key | Description |
 | --- | --- |
-| `available` | `1` if a GPU that works with VapourSynth is available, else `0`. |
+| `available` | `1` if the GPU is found and works with VapourSynth, else `0`. |
 | `error` | Vulkan error if no GPU is found, or `""` on success. |
 | | |
 | `name` | GPU name, or `""` if unavailable. |
