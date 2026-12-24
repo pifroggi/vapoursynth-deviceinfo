@@ -33,6 +33,9 @@ if host_machine.system() == 'linux'
   deps += cpp.find_library('dl')
 elif host_machine.system() == 'windows'
   deps += cpp.find_library('advapi32')
+  if cpp.get_id() == 'gcc'
+    add_project_link_arguments('-static', language: 'cpp')
+  endif
 endif
 
 shared_module('deviceinfo', 'src/deviceinfo.cpp',
