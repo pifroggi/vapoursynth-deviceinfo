@@ -78,7 +78,7 @@ Returns a python dictionary with the following information.
 | | |
 | `hip_index` | HIP device index of the currently selected Vulkan GPU, or `-1` if not a HIP device or not installed. |
 | `hip_version` | HIP version currently installed `[major, minor, patch]`, or `[0, 0, 0]` if not a HIP device or not installed. |
-| `hip_gfx_architecture` | AMD graphics architecture as `[major, minor, stepping]`, or `[0, 0, 0]` if not a HIP device or not installed. |
+| `hip_gfx_architecture` | AMD graphics architecture as `[major, minor, stepping]`, or `[0, 0, 0]` if not a HIP device. Should still work if HIP is not installed on Linux. |
 
 <br />
 

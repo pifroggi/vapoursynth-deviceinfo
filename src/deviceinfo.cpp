@@ -294,6 +294,12 @@ struct DeviceId {
     std::string pciAddress;
 };
 
+std::string pciAddress(uint32_t domain, uint32_t bus, uint32_t device, uint32_t function) {
+    char address[32];
+    std::snprintf(address, sizeof(address), "%04x:%02x:%02x.%x", domain, bus, device, function);
+    return address;
+}
+
 #if defined(_WIN32) || defined(__linux__)
 // Load only the selected vendor's runtime. Keep the module resident across
 // queries so unloading cannot tear down driver state used by other plugins.
@@ -563,9 +569,42 @@ ComputeInfo hipInfo(const DeviceId &id) {
     return {};
 }
 
+#ifdef __linux__
+std::array<int64_t, 3> kfdGfxArchitecture(const DeviceId &id) {
+    if (id.pciAddress.empty()) return {};
+    // KFD node numbers are independent of Vulkan and HIP device indices.
+    constexpr auto nodes = "/sys/class/kfd/kfd/topology/nodes";
+    std::error_code ec;
+    for (fs::directory_iterator it(nodes, ec), end; !ec && it != end; it.increment(ec)) {
+        std::ifstream properties(it->path() / "properties");
+        uint64_t domain = UINT64_MAX, location = UINT64_MAX, target = 0;
+        std::string key;
+        uint64_t value;
+        while (properties >> key >> value) {
+            if (key == "domain") domain = value;
+            else if (key == "location_id") location = value;
+            else if (key == "gfx_target_version") target = value;
+        }
+        if (domain > UINT32_MAX || location > UINT16_MAX || target < 10000 || target > UINT32_MAX) continue;
+        const auto bdf = static_cast<uint32_t>(location);
+        if (id.pciAddress != pciAddress(static_cast<uint32_t>(domain), bdf >> 8, (bdf >> 3) & 31, bdf & 7)) continue;
+        // KFD encodes each component as two decimal digits, e.g. gfx90a = 90010.
+        const auto version = static_cast<int64_t>(target);
+        return {version / 10000, version / 100 % 100, version % 100};
+    }
+    return {};
+}
+#endif
+
 ComputeInfo queryCompute(uint32_t vendor, const DeviceId &id) {
     if (vendor == 0x10de) return cudaInfo(id);
-    if (vendor == 0x1002) return hipInfo(id);
+    if (vendor == 0x1002) {
+        auto result = hipInfo(id);
+#ifdef __linux__
+        if (!result.gfx[0]) result.gfx = kfdGfxArchitecture(id);
+#endif
+        return result;
+    }
     return {};
 }
 #else
@@ -742,12 +781,8 @@ GpuInfo queryGpu(const VSVULKANAPI *api, VSCore *core) {
     vk.features(device, &features);
 
     DeviceId id{info.deviceUUID, info.deviceLUIDValid ? info.deviceLUID : nullptr, {}};
-    if (driver.pNext) {
-        char address[32];
-        std::snprintf(address, sizeof(address), "%04x:%02x:%02x.%x",
-                      pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
-        id.pciAddress = address;
-    }
+    if (driver.pNext)
+        id.pciAddress = pciAddress(pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
     GpuInfo result;
     result.name = info.deviceName;
     result.vendor = vendorName(p.vendorID);
