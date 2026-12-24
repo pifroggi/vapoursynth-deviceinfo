@@ -18,6 +18,8 @@ pip install -U vapoursynth-deviceinfo
 cpu_info = core.deviceinfo.CPU()
 
 # example usage
+if cpu_info["architecture"] not in ("x86", "x86_64"):
+    raise RuntimeError("This script only supports x86 processors.")
 if cpu_info["optimization_level"] < 2:
     raise RuntimeError("This script requires a CPU with AVX2 support.")
 ```
