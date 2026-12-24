@@ -66,11 +66,11 @@ Returns a python dictionary with the following information.
 | `type` | GPU type [Full List](#gpu-types). |
 | `uuid` | Lowercase hexadecimal GPU UUID. |
 | `driver_version` | GPU driver version. Some vendors might include some text here. |
+| `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature else `0`. Some Vulkan filters require this for 16-bit float processing. |
 | | |
 | `vram_total` | Total GPU VRAM in bytes |
 | `vram_available` | Currently available VRAM in bytes, or `-1` if unavailable. |
 | `unified_memory` | `1` if VRAM is shared with system RAM, else `0`. |
-| `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature else `0`. Some Vulkan filters require this for 16-bit float processing. |
 | | |
 | `cuda_index` | CUDA device index of the currently selected Vulkan GPU, or `-1` if not a CUDA device. |
 | `cuda_version` | CUDA version supported by the driver as `[major, minor]`, or `[0, 0]` if not a CUDA device. |
