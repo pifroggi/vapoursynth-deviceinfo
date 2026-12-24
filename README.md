@@ -108,11 +108,11 @@ Returns a python dictionary with the following information.
 
 | `optimization_level` | Architecture | Meaning |
 | --- | --- | --- |
-| `0` | arm, arm64, unknown | The x86 plugin levels do not apply |
-| `1` | x86, x86_64 | Baseline x86 plugin |
-| `2` | x86, x86_64 | AVX2 level, including F16C and FMA3 |
-| `3` | x86, x86_64 | AVX-512 level, adding AVX-512 F, CD, BW, DQ and VL |
-| `4` | x86, x86_64 | ZN4 level, adding IFMA, VAES, VBMI, VBMI2, VNNI, BITALG, VPOPCNTDQ and GFNI |
+| `0` | arm, arm64, unknown | x86 levels do not apply |
+| `1` | x86, x86_64 | Baseline x86 |
+| `2` | x86, x86_64 | AVX2 (including F16C and FMA3) |
+| `3` | x86, x86_64 | AVX-512 (adding AVX-512 F, CD, BW, DQ and VL) |
+| `4` | x86, x86_64 | ZN4 (adding IFMA, VAES, VBMI, VBMI2, VNNI, BITALG, VPOPCNTDQ and GFNI) |
 
 ### GPU vendors
 
