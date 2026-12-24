@@ -50,7 +50,7 @@ if not gpu_info["available"]:
 else:
     if gpu_info["vendor"] == "NVIDIA" and gpu_info["cuda_version"] >= [13, 0]:
         print("Using the Nvidia TensorRT backend.")
-    if gpu_info["fp16_coopmatrix"]:
+    if gpu_info["cuda_compute_capability"] >= [7, 0] or gpu_info["hip_gfx_architecture"] >= [9, 0, 0]:
         print("Selecting fp16 model precision for faster inference.")
 ```
 
@@ -70,11 +70,7 @@ Returns a python dictionary with the following information.
 | `vram_total` | Total GPU VRAM in bytes |
 | `vram_available` | Currently available VRAM in bytes, or `-1` if unavailable. |
 | `unified_memory` | `1` if VRAM is shared with system RAM, else `0`. |
-| | |
-| `fp16` | `1` if the GPU is capable of fp16 computation and storage, else `0`. |
-| `fp16_coopmatrix` | `1` if fp16 is likely accelerated, else `0`. Some drivers may emulate this and it's not actually accelerated. |
-| `bf16` | `1` if the GPU is capable of bf16 computation and storage, else `0`. |
-| `bf16_coopmatrix` | `1` if bf16 is likely accelerated, else `0`. Some drivers may emulate this and it's not actually accelerated. |
+| `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature else `0`. Some Vulkan filters require this for 16-bit float processing. |
 | | |
 | `cuda_index` | CUDA device index of the currently selected Vulkan GPU, or `-1` if not a CUDA device. |
 | `cuda_version` | CUDA version supported by the driver as `[major, minor]`, or `[0, 0]` if not a CUDA device. |
@@ -82,7 +78,7 @@ Returns a python dictionary with the following information.
 | | |
 | `hip_index` | HIP device index of the currently selected Vulkan GPU, or `-1` if not a HIP device or not installed. |
 | `hip_version` | HIP version currently installed `[major, minor, patch]`, or `[0, 0, 0]` if not a HIP device or not installed. |
-| `hip_gfx_architecture` | AMD graphics architecture, for example `gfx1100`, or `""` if unavailable. |
+| `hip_gfx_architecture` | AMD graphics architecture as `[major, minor, stepping]`, or `[0, 0, 0]` if not a HIP device or not installed. |
 
 <br />
 
@@ -141,7 +137,7 @@ Returns a python dictionary with the following information.
 
 ## Build
 
-Requires a C++17 compiler and Vulkan headers 1.4.311 or newer.
+Requires a C++17 compiler and Vulkan headers 1.4.303 or newer.
 
 ```sh
 python -m pip install build

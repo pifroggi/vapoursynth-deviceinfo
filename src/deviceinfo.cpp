@@ -39,10 +39,6 @@
 #endif
 #endif
 
-#ifndef VK_KHR_shader_bfloat16
-#error "DeviceInfo needs Vulkan headers with VK_KHR_shader_bfloat16"
-#endif
-
 namespace {
 
 constexpr char unknownValue[] = "unknown";
@@ -289,7 +285,7 @@ struct ComputeInfo {
     std::array<int64_t, 2> computeCapability{};
     int hipIndex = -1;
     std::array<int64_t, 3> hipVersion{};
-    std::string gfx;
+    std::array<int64_t, 3> gfx{};
 };
 
 struct DeviceId {
@@ -403,6 +399,21 @@ struct alignas(8) HipPropertiesR0600 {
 };
 static_assert(offsetof(HipPropertiesR0600, gcnArchName) == 1160);
 static_assert(sizeof(HipPropertiesR0600) == 1472);
+
+std::array<int64_t, 3> parseGfxArchitecture(std::string_view name) {
+    // Stop at the end of the HIP string or a target feature suffix such as :xnack+.
+    name = name.substr(0, name.find_first_of(":\0", 0, 2));
+    if (name.size() < 6 || name.substr(0, 3) != "gfx") return {};
+
+    // GFX uses a decimal major and minor, then a hexadecimal stepping (gfx90a = 9.0.10).
+    const char *end = name.data() + name.size();
+    unsigned major, stepping;
+    const auto parsed = std::from_chars(name.data() + 3, end - 2, major);
+    if (parsed.ec != std::errc{} || parsed.ptr != end - 2 || !major) return {};
+    const int minor = end[-2] - '0';
+    if (minor < 0 || minor > 9 || std::from_chars(end - 1, end, stepping, 16).ec != std::errc{}) return {};
+    return {major, minor, stepping};
+}
 
 // Match only the HIP runtime itself. A bare library has an empty version
 // and sorts after numbered releases (including multi-digit majors).
@@ -546,13 +557,7 @@ ComputeInfo hipInfo(const DeviceId &id) {
         result.hipIndex = i;
         int v;
         if (version && !version(&v)) result.hipVersion = {v / 10000000, v / 100000 % 100, v % 100000};
-        if (valid && std::strncmp(props.gcnArchName, "gfx", 3) == 0) {
-            // Targets can carry flags such as ":sramecc+:xnack-".
-            const char *name = props.gcnArchName;
-            size_t length = 0;
-            while (length < sizeof(props.gcnArchName) && name[length] && name[length] != ':') ++length;
-            result.gfx.assign(name, length);
-        }
+        if (valid) result.gfx = parseGfxArchitecture({props.gcnArchName, sizeof(props.gcnArchName)});
         return result;
     }
     return {};
@@ -630,14 +635,13 @@ struct VulkanError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-template<class T, class Query>
-std::vector<T> enumerate(Query query, T initial = {}) {
+std::vector<VkExtensionProperties> deviceExtensions(VkPhysicalDevice device, PFN_vkEnumerateDeviceExtensionProperties query) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         uint32_t count = 0;
-        if (query(&count, nullptr) != VK_SUCCESS) break;
+        if (query(device, nullptr, &count, nullptr) != VK_SUCCESS) break;
         if (!count) return {};
-        std::vector<T> entries(count, initial);
-        const auto result = query(&count, entries.data());
+        std::vector<VkExtensionProperties> entries(count);
+        const auto result = query(device, nullptr, &count, entries.data());
         if (result == VK_INCOMPLETE) continue;
         if (result != VK_SUCCESS) break;
         entries.resize(count);
@@ -696,44 +700,12 @@ int64_t availableMemory(VkPhysicalDevice device, const VulkanQueries &vk) {
     return used < limit ? static_cast<int64_t>(limit - used) : 0;
 }
 
-struct MatrixInputs {
-    bool fp16 = false;
-    bool bf16 = false;
-};
-
-// Query physical support. The core does not have to enable either extension
-// on its logical device to enumerate the driver's supported matrix shapes.
-template<class Query, class Features, class Properties, class Matrix>
-MatrixInputs matrixInputs(const VSVulkanCoreHandles &handles, const VulkanQueries &vk,
-                          const char *function, Features feature, Properties properties, Matrix initial) {
-    const auto query = reinterpret_cast<Query>(handles.getInstanceProcAddr(handles.instance, function));
-    if (!query) return {};
-    auto features = structure<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &feature);
-    vk.features(handles.physicalDevice, &features);
-    if (!feature.cooperativeMatrix) return {};
-    auto props = structure<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &properties);
-    vk.properties(handles.physicalDevice, &props);
-    if (!(properties.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT)) return {};
-
-    const auto shapes = enumerate<Matrix>([&](uint32_t *count, Matrix *data) {
-        return query(handles.physicalDevice, count, data);
-    }, initial);
-    MatrixInputs inputs;
-    for (const auto &shape : shapes) {
-        if (shape.AType != shape.BType) continue;
-        if (shape.AType == VK_COMPONENT_TYPE_FLOAT16_KHR) inputs.fp16 = true;
-        if (shape.AType == VK_COMPONENT_TYPE_BFLOAT16_KHR) inputs.bf16 = true;
-    }
-    return inputs;
-}
-
 struct GpuInfo {
     std::string name, uuid, driverVersion;
     const char *vendor = unknownValue;
     VkPhysicalDeviceType type = VK_PHYSICAL_DEVICE_TYPE_OTHER;
     int64_t vramTotal = 0, vramAvailable = -1;
-    bool unified = false, fp16 = false, bf16 = false;
-    MatrixInputs matrix;
+    bool unified = false, shaderFloat16 = false;
     ComputeInfo compute;
 };
 
@@ -751,9 +723,7 @@ GpuInfo queryGpu(const VSVULKANAPI *api, VSCore *core) {
     const auto vk = resolveQueries(handles);
 
     const auto device = handles.physicalDevice;
-    const auto extensions = enumerate<VkExtensionProperties>([&](uint32_t *count, VkExtensionProperties *data) {
-        return vk.enumerateExtensions(device, nullptr, count, data);
-    });
+    const auto extensions = deviceExtensions(device, vk.enumerateExtensions);
     auto supports = [&](const char *name) {
         return std::any_of(extensions.begin(), extensions.end(), [&](const auto &ext) {
             return std::strcmp(ext.extensionName, name) == 0;
@@ -767,25 +737,9 @@ GpuInfo queryGpu(const VSVULKANAPI *api, VSCore *core) {
     vk.properties(device, &props);
     const auto &p = props.properties;
 
-    auto bf = structure<VkPhysicalDeviceShaderBfloat16FeaturesKHR>(
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR);
-    auto f12 = structure<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        supports(VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME) ? &bf : nullptr);
+    auto f12 = structure<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
     auto features = structure<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12);
     vk.features(device, &features);
-    MatrixInputs matrix;
-    if (supports(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
-        matrix = matrixInputs<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
-            handles, vk, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
-            structure<VkPhysicalDeviceCooperativeMatrixFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR),
-            structure<VkPhysicalDeviceCooperativeMatrixPropertiesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR),
-            structure<VkCooperativeMatrixPropertiesKHR>(VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR));
-    if (!matrix.fp16 && supports(VK_NV_COOPERATIVE_MATRIX_EXTENSION_NAME))
-        matrix.fp16 = matrixInputs<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesNV>(
-            handles, vk, "vkGetPhysicalDeviceCooperativeMatrixPropertiesNV",
-            structure<VkPhysicalDeviceCooperativeMatrixFeaturesNV>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_NV),
-            structure<VkPhysicalDeviceCooperativeMatrixPropertiesNV>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_NV),
-            structure<VkCooperativeMatrixPropertiesNV>(VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_NV)).fp16;
 
     DeviceId id{info.deviceUUID, info.deviceLUIDValid ? info.deviceLUID : nullptr, {}};
     if (driver.pNext) {
@@ -805,10 +759,7 @@ GpuInfo queryGpu(const VSVULKANAPI *api, VSCore *core) {
     if (supports(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
         result.vramAvailable = availableMemory(device, vk);
     result.unified = info.unifiedMemory != 0;
-    result.fp16 = f12.shaderFloat16 != 0;
-    result.bf16 = bf.shaderBFloat16Type != 0;
-    result.matrix.fp16 = matrix.fp16;
-    result.matrix.bf16 = bf.shaderBFloat16CooperativeMatrix && matrix.bf16;
+    result.shaderFloat16 = f12.shaderFloat16 != 0;
     return result;
 }
 
@@ -832,10 +783,7 @@ void gpu(Report report, VSCore *core) {
     report.set("vram_total", info.vramTotal);
     report.set("vram_available", info.vramAvailable);
     report.set("unified_memory", info.unified);
-    report.set("fp16", info.fp16);
-    report.set("fp16_coopmatrix", info.matrix.fp16);
-    report.set("bf16", info.bf16);
-    report.set("bf16_coopmatrix", info.matrix.bf16);
+    report.set("shader_float16", info.shaderFloat16);
     const auto &compute = info.compute;
     report.set("cuda_index", compute.cudaIndex);
     report.set("cuda_version", compute.cudaVersion);
@@ -870,8 +818,8 @@ VS_EXTERNAL_API(void) VapourSynthPluginInit2(VSPlugin *plugin, const VSPLUGINAPI
         "available:int;error:data;"
         "name:data;vendor:data;uuid:data;type:data;driver_version:data;"
         "vram_total:int;vram_available:int;unified_memory:int;"
-        "fp16:int;fp16_coopmatrix:int;bf16:int;bf16_coopmatrix:int;"
+        "shader_float16:int;"
         "cuda_index:int;cuda_version:int[];cuda_compute_capability:int[];"
-        "hip_index:int;hip_version:int[];hip_gfx_architecture:data;",
+        "hip_index:int;hip_version:int[];hip_gfx_architecture:int[];",
         run<gpu>, nullptr, plugin);
 }
