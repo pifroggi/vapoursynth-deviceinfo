@@ -392,9 +392,8 @@ ComputeInfo cudaInfo(const DeviceId &id) {
 
 // HIP
 
-// 64-bit hipDeviceProp_tR0600 layout from hip/hip_runtime_api.h. Only use
-// the ABI-versioned entry point. The legacy hipGetDeviceProperties layout
-// is different. Opaque storage covers the fields we do not read.
+// 64-bit hipDeviceProp_tR0600 layout from hip/hip_runtime_api.h.
+// Opaque storage covers the fields we do not read.
 struct alignas(8) HipPropertiesR0600 {
     char name[256];
     Uuid uuid;
@@ -405,6 +404,16 @@ struct alignas(8) HipPropertiesR0600 {
 };
 static_assert(offsetof(HipPropertiesR0600, gcnArchName) == 1160);
 static_assert(sizeof(HipPropertiesR0600) == 1472);
+
+// HIP 5's unversioned hipGetDeviceProperties uses the legacy layout
+// (hipDeviceProp_tR0000 in hip/hip_deprecated.h). Reserve the same
+// buffer size as the larger R0600 layout, but read only gcnArchName.
+struct alignas(8) HipPropertiesR0000 {
+    uint8_t unused[396];
+    char gcnArchName[256];
+    uint8_t tail[sizeof(HipPropertiesR0600) - 396 - 256];
+};
+static_assert(offsetof(HipPropertiesR0000, gcnArchName) == 396);
 
 std::array<int64_t, 3> parseGfxArchitecture(std::string_view name) {
     // Stop at the end of the HIP string or a target feature suffix such as :xnack+.
@@ -563,7 +572,14 @@ ComputeInfo hipInfo(const DeviceId &id) {
         result.hipIndex = i;
         int v;
         if (version && !version(&v)) result.hipVersion = {v / 10000000, v / 100000 % 100, v % 100000};
-        if (valid) result.gfx = parseGfxArchitecture({props.gcnArchName, sizeof(props.gcnArchName)});
+        if (valid) {
+            result.gfx = parseGfxArchitecture({props.gcnArchName, sizeof(props.gcnArchName)});
+        } else if (sizeof(void *) == 8 && result.hipVersion[0] == 5) {
+            const auto getLegacy = lib.function<HipPropertiesR0000 *, int>("hipGetDeviceProperties");
+            HipPropertiesR0000 legacy{};
+            if (getLegacy && !getLegacy(&legacy, i))
+                result.gfx = parseGfxArchitecture({legacy.gcnArchName, sizeof(legacy.gcnArchName)});
+        }
         return result;
     }
     return {};
