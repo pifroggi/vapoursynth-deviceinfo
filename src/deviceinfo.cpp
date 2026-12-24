@@ -273,8 +273,8 @@ void cpu(Report report, VSCore *) {
     systemInfo(info);
     report.set("name", info.name);
     report.set("vendor", info.vendor.empty() ? unknownValue : info.vendor);
-    report.set("logical_cores", info.logical);
-    report.set("physical_cores", info.physical);
+    report.set("cores_logical", info.logical);
+    report.set("cores_physical", info.physical);
     report.set("architecture", arch);
     report.set("optimization_level", info.level);
     report.set("ram_total", info.total);
@@ -863,7 +863,7 @@ VS_EXTERNAL_API(void) VapourSynthPluginInit2(VSPlugin *plugin, const VSPLUGINAPI
     api->configPlugin("com.pifroggi.deviceinfo", "deviceinfo", "DeviceInfo",
                       VS_MAKE_VERSION(DEVICEINFO_MAJOR, DEVICEINFO_MINOR), VAPOURSYNTH_API_VERSION, 0, plugin);
     api->registerFunction("CPU", "",
-        "name:data;vendor:data;logical_cores:int;physical_cores:int;architecture:data;"
+        "name:data;vendor:data;cores_logical:int;cores_physical:int;architecture:data;"
         "optimization_level:int;ram_total:int;ram_available:int;",
         run<cpu>, nullptr, plugin);
     api->registerFunction("GPU", "",

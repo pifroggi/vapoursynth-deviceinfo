@@ -30,8 +30,8 @@ Returns a python dictionary with the following information.
 | --- | --- |
 | `name` | CPU name, or `""` if unavailable. |
 | `vendor` | CPU vendor [Full List](#cpu-vendors). |
-| `logical_cores` | Logical CPU cores. |
-| `physical_cores` | Physical CPU cores. |
+| `cores_logical` | Logical CPU cores. |
+| `cores_physical` | Physical CPU cores. |
 | `architecture` | CPU architecture [Full List](#cpu-architectures). |
 | `optimization_level` | Highest supported VapourSynth x86 plugin level as an integer [Full List](#cpu-optimization-levels). |
 | `ram_total` | Total physical memory in bytes. |
