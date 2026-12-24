@@ -1,0 +1,54 @@
+[build-system]
+requires = ["meson-python>=0.18", "meson>=1.9", "vapoursynth>=80"]
+build-backend = "mesonpy"
+
+[project]
+name = "vapoursynth-deviceinfo"
+version = "1.0"
+description = "Exposes more GPU and CPU info than built-in functions."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "pifroggi" }]
+dependencies = ["vapoursynth>=80"]
+
+keywords = [
+    "vapoursynth",
+    "cpu",
+    "gpu",
+    "info",
+    "vulkan",
+    "cuda",
+    "hip",
+    "device",
+    "hardware",
+]
+
+classifiers = [
+    "Environment :: Plugins",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Topic :: Multimedia :: Video",
+]
+
+[tool.meson-python.args]
+install = ["--tags=runtime"]
+
+[tool.cibuildwheel]
+build = "cp312-*"
+archs = ["native"]
+
+[tool.cibuildwheel.windows]
+repair-wheel-command = ""
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }
+
+[project.urls]
+Homepage = "https://github.com/pifroggi/vapoursynth-deviceinfo"
+Repository = "https://github.com/pifroggi/vapoursynth-deviceinfo"
+Issues = "https://github.com/pifroggi/vapoursynth-deviceinfo/issues"
+Changelog = "https://github.com/pifroggi/vapoursynth-deviceinfo/releases"

@@ -1,0 +1,83 @@
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build
+      - run: python -m build --sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Fetch Vulkan 1.4 headers
+        shell: python
+        run: |
+          import hashlib, io, tarfile, urllib.request
+          url = "https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/refs/tags/v1.4.341"
+          with urllib.request.urlopen(url, timeout=90) as response:
+              data = response.read()
+          if hashlib.sha256(data).hexdigest() != "8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f":
+              raise ValueError("Vulkan-Headers checksum mismatch")
+          with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+              archive.extractall(members=(m for m in archive if m.name.startswith("Vulkan-Headers-1.4.341/include/")), filter="data")
+      - uses: pypa/cibuildwheel@v4.3.5
+        with:
+          output-dir: dist
+      - name: Tag the native plugin for all supported Python versions
+        shell: bash
+        run: |
+          python -m pip install wheel
+          for file in dist/*.whl; do
+            python -m wheel tags --remove --python-tag py3 --abi-tag none "$file"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [sdist, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/vapoursynth-deviceinfo
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
