@@ -139,7 +139,7 @@ Returns a python dictionary with the following information.
 
 ## Build
 
-Requires a C++17 compiler and Vulkan 1.4 headers with `VK_KHR_shader_bfloat16`.
+Requires a C++17 compiler and Vulkan headers 1.4.311 or newer.
 
 ```sh
 python -m pip install build
