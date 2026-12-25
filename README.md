@@ -30,12 +30,12 @@ Returns a python dictionary with the following information.
 | --- | --- |
 | `name` | CPU name, or `""` if unavailable. |
 | `vendor` | CPU vendor [Full List](#cpu-vendors). |
-| `cores_logical` | Logical CPU cores. |
-| `cores_physical` | Physical CPU cores. |
 | `architecture` | CPU architecture [Full List](#cpu-architectures). |
 | `optimization_level` | Highest supported VapourSynth x86 plugin level as an integer [Full List](#cpu-optimization-levels). |
-| `ram_total` | Total physical memory in bytes. |
-| `ram_available` | Currently available memory in bytes, or `-1` if unavailable. |
+| `cores_logical` | Logical CPU cores. |
+| `cores_physical` | Physical CPU cores. |
+| `ram_total` | Total system RAM in bytes. |
+| `ram_available` | Currently available RAM in bytes, or `-1` if value unavailable. |
 
 <br />
 
@@ -65,11 +65,11 @@ Returns a python dictionary with the following information.
 | `vendor` | GPU vendor [Full List](#gpu-vendors). |
 | `type` | GPU type [Full List](#gpu-types). |
 | `uuid` | Lowercase hexadecimal GPU UUID. |
-| `driver_version` | GPU driver version as a string. Some vendors might include some text here. |
-| `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature else `0`. Some Vulkan filters require this for 16-bit float processing. |
+| `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature, else `0`. Some Vulkan filters require this for 16-bit float processing. |
+| `driver_version` | GPU driver version as a string. Usually a number, but some vendors might include some text here. |
 | | |
-| `vram_total` | Total GPU VRAM in bytes |
-| `vram_available` | Currently available VRAM in bytes, or `-1` if unavailable. |
+| `vram_total` | Total VRAM in bytes |
+| `vram_available` | Currently available VRAM in bytes, or `-1` if value unavailable. |
 | `unified_memory` | `1` if VRAM is shared with system RAM, else `0`. |
 | | |
 | `cuda_index` | CUDA device index of the currently selected Vulkan GPU, or `-1` if not a CUDA device. |
