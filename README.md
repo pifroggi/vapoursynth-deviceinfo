@@ -62,10 +62,10 @@ Returns a python dictionary with the following information.
 | `error` | Vulkan error if no GPU is found, or `""` on success. |
 | | |
 | `name` | GPU name, or `""` if unavailable. |
-| `vendor` | GPU vendor name [Full List](#gpu-vendors). |
+| `vendor` | GPU vendor [Full List](#gpu-vendors). |
 | `type` | GPU type [Full List](#gpu-types). |
 | `uuid` | Lowercase hexadecimal GPU UUID. |
-| `driver_version` | GPU driver version. Some vendors might include some text here. |
+| `driver_version` | GPU driver version as a string. Some vendors might include some text here. |
 | `shader_float16` | `1` if the GPU supports Vulkans shaderFloat16 feature else `0`. Some Vulkan filters require this for 16-bit float processing. |
 | | |
 | `vram_total` | Total GPU VRAM in bytes |
@@ -76,9 +76,9 @@ Returns a python dictionary with the following information.
 | `cuda_version` | CUDA version supported by the driver as `[major, minor]`, or `[0, 0]` if not a CUDA device. |
 | `cuda_compute_capability` | CUDA compute capability as `[major, minor]`, or `[0, 0]` if not a CUDA device. |
 | | |
-| `hip_index` | HIP device index of the currently selected Vulkan GPU, or `-1` if not a HIP device or not installed. |
-| `hip_version` | HIP version currently installed `[major, minor, patch]`, or `[0, 0, 0]` if not a HIP device or not installed. |
-| `hip_gfx_architecture` | AMD graphics architecture as `[major, minor, stepping]`, or `[0, 0, 0]` if not a HIP device. Should still work if HIP is not installed on Linux. |
+| `hip_index` | HIP device index of the currently selected Vulkan GPU, or `-1` if not a HIP device or HIP is not installed on Linux. |
+| `hip_version` | HIP version currently installed `[major, minor, patch]`, or `[0, 0, 0]` if not a HIP device or HIP is not installed on Linux. |
+| `hip_gfx_architecture` | AMD graphics architecture as `[major, minor, stepping]`, or `[0, 0, 0]` if not a HIP device. Works if HIP is not installed on Linux. |
 
 <br />
 
