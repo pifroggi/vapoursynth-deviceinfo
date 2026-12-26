@@ -35,7 +35,7 @@ Returns a python dictionary with the following information.
 | `cores_logical` | Logical CPU cores. |
 | `cores_physical` | Physical CPU cores. |
 | `ram_total` | Total system RAM in bytes. |
-| `ram_available` | Currently available RAM in bytes, or `-1` if value unavailable. |
+| `ram_free` | Currently free RAM in bytes, or `-1` if value unavailable. |
 
 <br />
 
@@ -69,7 +69,7 @@ Returns a python dictionary with the following information.
 | `driver_version` | GPU driver version as a string. Usually a number, but some vendors might include some text here. |
 | | |
 | `vram_total` | Total VRAM in bytes |
-| `vram_available` | Currently available VRAM in bytes, or `-1` if value unavailable. |
+| `vram_free` | Currently free VRAM in bytes, or `-1` if value unavailable. Only for discrete devices. |
 | `unified_memory` | `1` if VRAM is shared with system RAM, else `0`. |
 | | |
 | `cuda_index` | CUDA device index of the currently selected Vulkan GPU, or `-1` if not a CUDA device. |

@@ -16,8 +16,11 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
+#include <unknwn.h>
 #include <tlhelp32.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
@@ -37,6 +40,29 @@
 #else
 #include <cpuid.h>
 #endif
+#endif
+
+#ifdef _WIN32
+// These interfaces need external linkage: their implementations live in
+// dxcore.dll, so the compiler must allow subclasses outside this file.
+namespace deviceinfo_dxcore {
+// MinGW lacks dxcore_interface.h. Keep the COM methods in SDK order up
+// through GetAdapterByLuid and QueryState, including the unused entries.
+struct DxFactory : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE CreateAdapterList(UINT, const GUID *, REFIID, void **) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetAdapterByLuid(const LUID &, REFIID, void **) = 0;
+};
+
+struct DxAdapter : IUnknown {
+    virtual bool STDMETHODCALLTYPE IsValid() = 0;
+    virtual bool STDMETHODCALLTYPE IsAttributeSupported(REFGUID) = 0;
+    virtual bool STDMETHODCALLTYPE IsPropertySupported(UINT) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProperty(UINT, size_t, void *) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertySize(UINT, size_t *) = 0;
+    virtual bool STDMETHODCALLTYPE IsQueryStateSupported(UINT) = 0;
+    virtual HRESULT STDMETHODCALLTYPE QueryState(UINT, size_t, const void *, size_t, void *) = 0;
+};
+}
 #endif
 
 namespace {
@@ -274,7 +300,7 @@ void cpu(Report report, VSCore *) {
     report.set("architecture", arch);
     report.set("optimization_level", info.level);
     report.set("ram_total", info.total);
-    report.set("ram_available", info.available);
+    report.set("ram_free", info.available);
 }
 
 // Matching the Vulkan device to CUDA and HIP
@@ -301,7 +327,7 @@ std::string pciAddress(uint32_t domain, uint32_t bus, uint32_t device, uint32_t 
 }
 
 #if defined(_WIN32) || defined(__linux__)
-// Load only the selected vendor's runtime. Keep the module resident across
+// Load libraries on demand. Keep the module resident across
 // queries so unloading cannot tear down driver state used by other plugins.
 namespace fs = std::filesystem;
 
@@ -334,18 +360,22 @@ public:
         handle = nullptr;
     }
 
-    template<class... Args>
-    auto function(const char *name) const {
-        using Fn = int (VS_CC *)(Args...);
+    template<class Fn>
+    Fn symbol(const char *name) const {
 #ifdef _WIN32
-        auto symbol = handle ? GetProcAddress(handle, name) : nullptr;
+        auto address = handle ? GetProcAddress(handle, name) : nullptr;
 #else
-        auto symbol = handle ? dlsym(handle, name) : nullptr;
+        auto address = handle ? dlsym(handle, name) : nullptr;
 #endif
         Fn fn;
-        static_assert(sizeof(fn) == sizeof(symbol));
-        std::memcpy(&fn, &symbol, sizeof(fn));
+        static_assert(sizeof(fn) == sizeof(address));
+        std::memcpy(&fn, &address, sizeof(fn));
         return fn;
+    }
+
+    template<class... Args>
+    auto function(const char *name) const {
+        return symbol<int (VS_CC *)(Args...)>(name);
     }
 };
 
@@ -711,7 +741,6 @@ struct VulkanQueries {
     PFN_vkEnumerateDeviceExtensionProperties enumerateExtensions;
     PFN_vkGetPhysicalDeviceProperties2 properties;
     PFN_vkGetPhysicalDeviceFeatures2 features;
-    PFN_vkGetPhysicalDeviceMemoryProperties2 memory;
 };
 
 template<class Fn>
@@ -727,39 +756,85 @@ VulkanQueries resolveQueries(const VSVulkanCoreHandles &handles) {
     return {
         requiredQuery<PFN_vkEnumerateDeviceExtensionProperties>(handles, "vkEnumerateDeviceExtensionProperties"),
         requiredQuery<PFN_vkGetPhysicalDeviceProperties2>(handles, "vkGetPhysicalDeviceProperties2"),
-        requiredQuery<PFN_vkGetPhysicalDeviceFeatures2>(handles, "vkGetPhysicalDeviceFeatures2"),
-        requiredQuery<PFN_vkGetPhysicalDeviceMemoryProperties2>(handles, "vkGetPhysicalDeviceMemoryProperties2")
+        requiredQuery<PFN_vkGetPhysicalDeviceFeatures2>(handles, "vkGetPhysicalDeviceFeatures2")
     };
 }
 
-// Use the same heap as VSVulkanCoreInfo::deviceMemory. Query budget and
-// usage together, including allocations by other libraries in this process.
-int64_t availableMemory(VkPhysicalDevice device, const VulkanQueries &vk) {
-    auto budget = structure<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
-    auto props = structure<VkPhysicalDeviceMemoryProperties2>(
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget);
-    vk.memory(device, &props);
+#ifdef _WIN32
+int64_t windowsFreeVram(const uint8_t *luid) {
+    using namespace deviceinfo_dxcore;
+    if (!luid) return -1;
+    static const Library lib{"dxcore.dll"};
+    using CreateFactory = HRESULT (WINAPI *)(REFIID, void **);
+    const auto create = lib.symbol<CreateFactory>("DXCoreCreateAdapterFactory");
+    if (!create) return -1;
 
-    const auto &memory = props.memoryProperties;
-    uint32_t largest = memory.memoryHeapCount;
-    for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
-        const auto &heap = memory.memoryHeaps[i];
-        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
-            (largest == memory.memoryHeapCount || heap.size > memory.memoryHeaps[largest].size))
-            largest = i;
-    }
-    if (largest == memory.memoryHeapCount || !budget.heapBudget[largest]) return -1;
-    const auto limit = budget.heapBudget[largest];
-    const auto used = budget.heapUsage[largest];
-    return used < limit ? static_cast<int64_t>(limit - used) : 0;
+    constexpr GUID factoryId{0x78ee5945, 0xc36e, 0x4b13, {0xa6, 0x69, 0x00, 0x5d, 0xd1, 0x1c, 0x0f, 0x06}};
+    constexpr GUID adapterId{0xf0db4c7f, 0xfe5a, 0x42a2, {0xbd, 0x62, 0xf2, 0xa6, 0xcf, 0x6f, 0xc8, 0x3e}};
+    void *factoryPtr = nullptr, *adapterPtr = nullptr;
+    if (FAILED(create(factoryId, &factoryPtr))) return -1;
+    auto *factory = static_cast<DxFactory *>(factoryPtr);
+    LUID key;
+    std::memcpy(&key, luid, sizeof(key));
+    const auto status = factory->GetAdapterByLuid(key, adapterId, &adapterPtr);
+    factory->Release();
+    if (FAILED(status)) return -1;
+    auto *adapter = static_cast<DxAdapter *>(adapterPtr);
+
+    constexpr UINT dedicatedAdapterMemory = 7, physicalAdapterCount = 15;
+    constexpr UINT adapterMemoryUsageBytes = 2;
+    // A linked group can have multiple physical GPUs under one LUID.
+    // Avoid mixing a group-wide capacity with one physical GPU's usage.
+    UINT count = 0;
+    uint64_t total = 0;
+    struct { UINT physicalAdapterIndex, memoryType; } input{0, 0}; // Dedicated
+    struct { uint64_t committed, resident; } usage{};
+    const bool ok = adapter->IsQueryStateSupported(adapterMemoryUsageBytes) &&
+        SUCCEEDED(adapter->GetProperty(physicalAdapterCount, sizeof(count), &count)) && count == 1 &&
+        SUCCEEDED(adapter->GetProperty(dedicatedAdapterMemory, sizeof(total), &total)) &&
+        SUCCEEDED(adapter->QueryState(adapterMemoryUsageBytes, sizeof(input), &input, sizeof(usage), &usage));
+    adapter->Release();
+    if (!ok || !total || total > INT64_MAX || usage.resident > total) return -1;
+    return static_cast<int64_t>(total - usage.resident);
 }
+#elif defined(__linux__)
+int64_t nvidiaFreeVram(const std::string &uuid) {
+    static const Library lib{"libnvidia-ml.so.1"};
+    struct Memory { uint64_t total, free, used; }; // nvmlMemory_t (v1)
+    const auto init = lib.function<>("nvmlInit_v2");
+    const auto shutdown = lib.function<>("nvmlShutdown");
+    const auto byUuid = lib.function<const char *, void **>("nvmlDeviceGetHandleByUUID");
+    const auto getMemory = lib.function<void *, Memory *>("nvmlDeviceGetMemoryInfo");
+    if (!init || !shutdown || !byUuid || !getMemory) return -1;
+
+    // NVML indices can differ from both CUDA and Vulkan enumeration order.
+    const auto key = "GPU-" + uuid.substr(0, 8) + "-" + uuid.substr(8, 4) + "-" +
+                     uuid.substr(12, 4) + "-" + uuid.substr(16, 4) + "-" + uuid.substr(20);
+    if (init()) return -1;
+    void *device = nullptr;
+    Memory memory{};
+    const bool ok = !byUuid(key.c_str(), &device) && !getMemory(device, &memory);
+    shutdown();
+    if (!ok || !memory.total || memory.free > memory.total || memory.free > INT64_MAX) return -1;
+    return static_cast<int64_t>(memory.free);
+}
+
+int64_t amdFreeVram(const std::string &address) {
+    if (address.empty()) return -1;
+    const auto dir = fs::path("/sys/bus/pci/devices") / address;
+    int64_t total, used;
+    if (!(std::ifstream(dir / "mem_info_vram_total") >> total) ||
+        !(std::ifstream(dir / "mem_info_vram_used") >> used) ||
+        total <= 0 || used < 0 || used > total) return -1;
+    return total - used;
+}
+#endif
 
 struct GpuInfo {
     std::string name, uuid, driverVersion;
     const char *vendor = unknownValue;
     VkPhysicalDeviceType type = VK_PHYSICAL_DEVICE_TYPE_OTHER;
-    int64_t vramTotal = 0, vramAvailable = -1;
+    int64_t vramTotal = 0, vramFree = -1;
     bool unified = false, shaderFloat16 = false;
     ComputeInfo compute;
 };
@@ -807,9 +882,15 @@ GpuInfo queryGpu(const VSVULKANAPI *api, VSCore *core) {
     result.driverVersion = driver.driverInfo;
     result.compute = queryCompute(p.vendorID, id);
     result.vramTotal = info.deviceMemory;
-    if (supports(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
-        result.vramAvailable = availableMemory(device, vk);
     result.unified = info.unifiedMemory != 0;
+    if (result.type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+#ifdef _WIN32
+        result.vramFree = windowsFreeVram(id.luid);
+#elif defined(__linux__)
+        if (p.vendorID == 0x10de) result.vramFree = nvidiaFreeVram(result.uuid);
+        if (p.vendorID == 0x1002) result.vramFree = amdFreeVram(id.pciAddress);
+#endif
+    }
     result.shaderFloat16 = f12.shaderFloat16 != 0;
     return result;
 }
@@ -832,7 +913,7 @@ void gpu(Report report, VSCore *core) {
     report.set("type", deviceType(info.type));
     report.set("driver_version", info.driverVersion);
     report.set("vram_total", info.vramTotal);
-    report.set("vram_available", info.vramAvailable);
+    report.set("vram_free", info.vramFree);
     report.set("unified_memory", info.unified);
     report.set("shader_float16", info.shaderFloat16);
     const auto &compute = info.compute;
@@ -863,12 +944,12 @@ VS_EXTERNAL_API(void) VapourSynthPluginInit2(VSPlugin *plugin, const VSPLUGINAPI
                       VS_MAKE_VERSION(DEVICEINFO_MAJOR, DEVICEINFO_MINOR), VAPOURSYNTH_API_VERSION, 0, plugin);
     api->registerFunction("CPU", "",
         "name:data;vendor:data;cores_logical:int;cores_physical:int;architecture:data;"
-        "optimization_level:int;ram_total:int;ram_available:int;",
+        "optimization_level:int;ram_total:int;ram_free:int;",
         run<cpu>, nullptr, plugin);
     api->registerFunction("GPU", "",
         "available:int;error:data;"
         "name:data;vendor:data;uuid:data;type:data;driver_version:data;"
-        "vram_total:int;vram_available:int;unified_memory:int;"
+        "vram_total:int;vram_free:int;unified_memory:int;"
         "shader_float16:int;"
         "cuda_index:int;cuda_version:int[];cuda_compute_capability:int[];"
         "hip_index:int;hip_version:int[];hip_gfx_architecture:int[];",
